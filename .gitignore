@@ -1,0 +1,8 @@
+/*
+!/.gitignore
+!/main.py
+!/test.py
+!/docs/
+!/model/
+!/utils/
+!/weight/

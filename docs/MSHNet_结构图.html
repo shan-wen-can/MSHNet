@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MSHNet 网络结构图</title>
+<style>
+  :root { color-scheme: light dark; }
+
+  /* ---------- 调色板：明/暗各自选定，非自动反色 ---------- */
+  .viz {
+    color-scheme: light;
+    --surface:  #fcfcfb;
+    --ink:      #0b0b0b;   /* 正文/块内标签 */
+    --ink2:     #52514e;   /* 次级文字 */
+    --muted:    #898781;   /* 分辨率、连线标签 */
+    --flow:     #898781;   /* 连接线 */
+    --rule:     #c3c2b7;
+    --enc:      #2a78d6;  --enc-w: #e8f0fb;   /* 编码器 */
+    --dec:      #eb6834;  --dec-w: #fdeee7;   /* 解码器 */
+    --att:      #1baf7a;  --att-w: #e4f6ee;   /* 注意力 / 融合 */
+    --neu:      #b8b7b0;  --neu-w: #f4f4f1;   /* 投影 / 输出头 */
+    --hair:     rgba(11,11,11,0.10);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) .viz {
+      color-scheme: dark;
+      --surface: #1a1a19;  --ink: #ffffff;  --ink2: #c3c2b7;  --muted: #898781;
+      --flow: #898781;     --rule: #383835;  --hair: rgba(255,255,255,0.10);
+      --enc: #3987e5;  --enc-w: #17263a;
+      --dec: #d95926;  --dec-w: #35211a;
+      --att: #199e70;  --att-w: #14291f;
+      --neu: #6b6a65;  --neu-w: #232320;
+    }
+  }
+  :root[data-theme="dark"] .viz {
+    color-scheme: dark;
+    --surface: #1a1a19;  --ink: #ffffff;  --ink2: #c3c2b7;  --muted: #898781;
+    --flow: #898781;     --rule: #383835;  --hair: rgba(255,255,255,0.10);
+    --enc: #3987e5;  --enc-w: #17263a;
+    --dec: #d95926;  --dec-w: #35211a;
+    --att: #199e70;  --att-w: #14291f;
+    --neu: #6b6a65;  --neu-w: #232320;
+  }
+
+  html, body { margin: 0; padding: 0; }
+  body { background: #f9f9f7; color: #0b0b0b;
+         font: 15px/1.7 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) body { background: #0d0d0d; color: #fff; }
+  }
+  :root[data-theme="dark"] body { background: #0d0d0d; color: #fff; }
+
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 34px 20px 80px; }
+  h1 { font-size: 26px; margin: 0 0 6px; letter-spacing: -0.01em; }
+  h2 { font-size: 17px; margin: 44px 0 12px; }
+  .sub, .cap { color: #52514e; font-size: 13.5px; }
+  .sub { margin-bottom: 26px; }
+  .cap { margin: 8px 0 0; }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) .sub,
+    :root:where(:not([data-theme="light"])) .cap { color: #c3c2b7; }
+  }
+  :root[data-theme="dark"] .sub, :root[data-theme="dark"] .cap { color: #c3c2b7; }
+
+  .viz { background: var(--surface); border-radius: 12px; padding: 16px;
+         border: 1px solid rgba(11,11,11,0.10); overflow-x: auto; }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) .viz { border-color: rgba(255,255,255,0.10); }
+  }
+  :root[data-theme="dark"] .viz { border-color: rgba(255,255,255,0.10); }
+
+  svg { display: block; width: 100%; height: auto; min-width: 700px; }
+  svg.narrow { max-width: 560px; margin: 0 auto; }
+
+  /* 算子链表 */
+  table.ops { border-collapse: collapse; width: 100%; font-size: 13px; }
+  table.ops th, table.ops td {
+    text-align: left; padding: 7px 12px; border-bottom: 1px solid var(--hair);
+    vertical-align: top; white-space: nowrap;
+  }
+  table.ops thead th { color: var(--ink2); font-weight: 600; font-size: 12px;
+                       letter-spacing: .02em; text-transform: none; }
+  table.ops td { color: var(--ink); }
+  table.ops td.n { color: var(--ink2); }
+  table.ops tbody tr:last-child td { border-bottom: none; }
+  table.ops code { font: 12px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; }
+
+  /* ---------- 图元 ---------- */
+  .blk { stroke-width: 2; }
+  .enc { fill: var(--enc-w); stroke: var(--enc); }
+  .dec { fill: var(--dec-w); stroke: var(--dec); }
+  .att { fill: var(--att-w); stroke: var(--att); }
+  .neu { fill: var(--neu-w); stroke: var(--neu); }
+  .dim { fill: var(--neu-w); stroke: var(--neu); stroke-dasharray: 5 4; opacity: .5; }
+
+  .t  { fill: var(--ink);  font: 600 13px   system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; text-anchor: middle; }
+  .t2 { fill: var(--ink2); font: 400 11px   system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; text-anchor: middle; }
+  .t3 { fill: var(--ink);  font: 600 12px   system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; text-anchor: middle; }
+  .t4 { fill: var(--ink2); font: 400 10.5px system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; text-anchor: middle; }
+  .t5 { fill: var(--ink);  font: 600 11px   system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; text-anchor: middle; }
+  .t6 { fill: var(--ink2); font: 400 10px   system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; text-anchor: middle; }
+  /* 显式锚点类：必须用 CSS 声明，SVG 的 text-anchor 属性会被上面类的 CSS 覆盖 */
+  .ts { text-anchor: start; }
+  .te { text-anchor: end; }
+  .lbl{ fill: var(--muted); font: 400 11px  system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; text-anchor: end; }
+  .res{ fill: var(--muted); font: 400 11px  system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
+  .hd { fill: var(--ink);  font: 600 14px   system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
+  .hd2{ fill: var(--ink2); font: 400 12px   system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
+
+  .flow { fill: none; stroke: var(--flow); stroke-width: 2; }
+  .skip { fill: none; stroke: var(--flow); stroke-width: 2; stroke-dasharray: 6 4; }
+  .ahp  { fill: var(--flow); }
+  .jn   { fill: var(--flow); }
+
+  .tog { position: fixed; top: 14px; right: 14px; padding: 7px 13px; border-radius: 8px;
+         border: 1px solid rgba(11,11,11,0.18); background: #fff; color: #0b0b0b;
+         font: 500 13px system-ui, sans-serif; cursor: pointer; }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) .tog { background: #232320; color: #fff; border-color: rgba(255,255,255,0.2); }
+  }
+  :root[data-theme="dark"] .tog { background: #232320; color: #fff; border-color: rgba(255,255,255,0.2); }
+</style>
+</head>
+<body>
+<button class="tog" onclick="
+  const r = document.documentElement;
+  r.dataset.theme = (r.dataset.theme === 'dark') ? 'light' : 'dark';
+  this.textContent = (r.dataset.theme === 'dark') ? '切换浅色' : '切换深色';
+">切换深色</button>
+
+<div class="wrap">
+  <h1>MSHNet 网络结构图</h1>
+  <div class="sub">输入 3×256×256 · 4,065,513 参数（4.07 M）· 16 个 ResNet 块 · 4 路深监督输出 + 1 路融合输出</div>
+
+  <!-- ==================== 图 1 ==================== -->
+  <h2>图 1 · 主干 U 型结构（逐阶段算子链）</h2>
+  <div class="viz">
+    <svg viewBox="0 0 1180 700" role="img" aria-label="MSHNet 主干 U 型结构：每阶段标注 MaxPool、卷积类型与 ResNet 块数，解码器入口标注 cat 拼接点">
+      <defs>
+        <marker id="ah1" viewBox="0 0 10 10" refX="9.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" class="ahp"/>
+        </marker>
+      </defs>
+
+      <!-- 图例（第一行：本图用到的模块色与线型） -->
+      <g>
+        <rect class="blk enc" x="0" y="14" width="16" height="16" rx="3"/>
+        <text class="t4 ts" x="22" y="26" >编码器</text>
+        <rect class="blk dec" x="72" y="14" width="16" height="16" rx="3"/>
+        <text class="t4 ts" x="94" y="26" >解码器</text>
+        <rect class="blk neu" x="144" y="14" width="16" height="16" rx="3"/>
+        <text class="t4 ts" x="166" y="26" >投影 / 输出头</text>
+        <line class="flow" x1="256" y1="22" x2="292" y2="22" marker-end="url(#ah1)"/>
+        <text class="t4 ts" x="298" y="26" >主流程 / 跳连</text>
+        <line class="skip" x1="388" y1="22" x2="424" y2="22" marker-end="url(#ah1)"/>
+        <text class="t4 ts" x="430" y="26" >上采样回流</text>
+      </g>
+      <!-- 图例（第二行：两个记号的含义，单独占一行避免挤压） -->
+      <g>
+        <circle class="jn" cx="9" cy="50" r="4"/>
+        <text class="t4 ts" x="22" y="54" >cat = 跳连与上采样结果沿通道拼接，作为该解码器的输入</text>
+        <text class="t4 ts" x="440" y="54" >ResNet ×N = N 个堆叠的残差块（内部结构见图 2）</text>
+      </g>
+
+      <!-- 分辨率轴 -->
+      <text class="res" x="8" y="112">256²</text>
+      <text class="res" x="8" y="224">128²</text>
+      <text class="res" x="8" y="336">64²</text>
+      <text class="res" x="8" y="448">32²</text>
+      <text class="res" x="8" y="560">16²</text>
+
+      <!-- 输入 + 初始投影 -->
+      <rect class="blk neu" x="66" y="76" width="58" height="64" rx="8"/>
+      <text class="t5" x="95" y="98">输入</text>
+      <text class="t4" x="95" y="114">3×256²</text>
+      <text class="t6" x="95" y="130">原图</text>
+
+      <rect class="blk neu" x="138" y="76" width="74" height="64" rx="8"/>
+      <text class="t5" x="175" y="98">conv_init</text>
+      <text class="t4" x="175" y="114">1×1 → 16ch</text>
+      <text class="t6" x="175" y="130">单层卷积</text>
+
+      <!-- 编码器 -->
+      <rect class="blk enc" x="228" y="76" width="68" height="64" rx="8"/>
+      <text class="t"  x="262" y="98">enc_0</text>
+      <text class="t2" x="262" y="114">16ch</text>
+      <text class="t6" x="262" y="130">ResNet ×1</text>
+
+      <rect class="blk enc" x="312" y="188" width="68" height="64" rx="8"/>
+      <text class="t"  x="346" y="210">enc_1</text>
+      <text class="t2" x="346" y="226">32ch</text>
+      <text class="t6" x="346" y="242">ResNet ×2</text>
+
+      <rect class="blk enc" x="400" y="300" width="68" height="64" rx="8"/>
+      <text class="t"  x="434" y="322">enc_2</text>
+      <text class="t2" x="434" y="338">64ch</text>
+      <text class="t6" x="434" y="354">ResNet ×2</text>
+
+      <rect class="blk enc" x="488" y="412" width="68" height="64" rx="8"/>
+      <text class="t"  x="522" y="434">enc_3</text>
+      <text class="t2" x="522" y="450">128ch</text>
+      <text class="t6" x="522" y="466">ResNet ×2</text>
+
+      <rect class="blk enc" x="576" y="524" width="68" height="64" rx="8"/>
+      <text class="t"  x="610" y="546">middle</text>
+      <text class="t2" x="610" y="562">256ch</text>
+      <text class="t6" x="610" y="578">ResNet ×2</text>
+
+      <!-- 解码器 -->
+      <rect class="blk dec" x="700" y="412" width="68" height="64" rx="8"/>
+      <text class="t"  x="734" y="434">dec_3</text>
+      <text class="t2" x="734" y="450">128ch</text>
+      <text class="t6" x="734" y="466">ResNet ×2</text>
+
+      <rect class="blk dec" x="788" y="300" width="68" height="64" rx="8"/>
+      <text class="t"  x="822" y="322">dec_2</text>
+      <text class="t2" x="822" y="338">64ch</text>
+      <text class="t6" x="822" y="354">ResNet ×2</text>
+
+      <rect class="blk dec" x="876" y="188" width="68" height="64" rx="8"/>
+      <text class="t"  x="910" y="210">dec_1</text>
+      <text class="t2" x="910" y="226">32ch</text>
+      <text class="t6" x="910" y="242">ResNet ×2</text>
+
+      <rect class="blk dec" x="964" y="76" width="68" height="64" rx="8"/>
+      <text class="t"  x="998" y="98">dec_0</text>
+      <text class="t2" x="998" y="114">16ch</text>
+      <text class="t6" x="998" y="130">ResNet ×1</text>
+
+      <!-- 主流程 -->
+      <line class="flow" x1="124" y1="108" x2="134" y2="108" marker-end="url(#ah1)"/>
+      <line class="flow" x1="212" y1="108" x2="224" y2="108" marker-end="url(#ah1)"/>
+
+      <!-- 编码器：下采样（箭头只跨分辨率，ResNet 在方框内） -->
+      <line class="flow" x1="262" y1="140" x2="342" y2="184" marker-end="url(#ah1)"/>
+      <text class="lbl" x="256" y="176">MaxPool ↓2</text>
+      <line class="flow" x1="346" y1="252" x2="430" y2="296" marker-end="url(#ah1)"/>
+      <text class="lbl" x="340" y="288">MaxPool ↓2</text>
+      <line class="flow" x1="434" y1="364" x2="518" y2="408" marker-end="url(#ah1)"/>
+      <text class="lbl" x="428" y="400">MaxPool ↓2</text>
+      <line class="flow" x1="522" y1="476" x2="606" y2="520" marker-end="url(#ah1)"/>
+      <text class="lbl" x="516" y="512">MaxPool ↓2</text>
+
+      <!-- 解码器：上采样回流 -->
+      <line class="skip" x1="610" y1="524" x2="730" y2="480" marker-end="url(#ah1)"/>
+      <text class="t4 ts" x="686" y="510" >Up ×2</text>
+      <line class="skip" x1="734" y1="412" x2="818" y2="368" marker-end="url(#ah1)"/>
+      <text class="t4 ts" x="792" y="398" >Up ×2</text>
+      <line class="skip" x1="822" y1="300" x2="906" y2="256" marker-end="url(#ah1)"/>
+      <text class="t4 ts" x="880" y="286" >Up ×2</text>
+      <line class="skip" x1="910" y1="188" x2="994" y2="144" marker-end="url(#ah1)"/>
+      <text class="t4 ts" x="968" y="174" >Up ×2</text>
+
+      <!-- 跳连（同分辨率横向直连到解码器入口） -->
+      <line class="flow" x1="296" y1="108" x2="958" y2="108" marker-end="url(#ah1)"/>
+      <text class="t4" x="626" y="100">跳连 enc_0</text>
+      <circle class="jn" cx="964" cy="108" r="4"/>
+      <text class="t4 te" x="956" y="126" >cat</text>
+
+      <line class="flow" x1="380" y1="220" x2="870" y2="220" marker-end="url(#ah1)"/>
+      <text class="t4" x="626" y="212">跳连 enc_1</text>
+      <circle class="jn" cx="876" cy="220" r="4"/>
+      <text class="t4 te" x="868" y="238" >cat</text>
+
+      <line class="flow" x1="468" y1="332" x2="782" y2="332" marker-end="url(#ah1)"/>
+      <text class="t4" x="626" y="324">跳连 enc_2</text>
+      <circle class="jn" cx="788" cy="332" r="4"/>
+      <text class="t4 te" x="780" y="350" >cat</text>
+
+      <line class="flow" x1="556" y1="444" x2="694" y2="444" marker-end="url(#ah1)"/>
+      <text class="t4" x="626" y="436">跳连 enc_3</text>
+      <circle class="jn" cx="700" cy="444" r="4"/>
+      <text class="t4 te" x="692" y="462" >cat</text>
+
+      <!-- 输出头 -->
+      <line class="flow" x1="1032" y1="108" x2="1044" y2="108" marker-end="url(#ah1)"/>
+      <line class="flow" x1="944"  y1="220" x2="1044" y2="220" marker-end="url(#ah1)"/>
+      <line class="flow" x1="856"  y1="332" x2="1044" y2="332" marker-end="url(#ah1)"/>
+      <line class="flow" x1="768"  y1="444" x2="1044" y2="444" marker-end="url(#ah1)"/>
+
+      <rect class="blk neu" x="1050" y="76" width="64" height="64" rx="8"/>
+      <text class="t3" x="1082" y="98">out_0</text>
+      <text class="t4" x="1082" y="114">1×1 conv</text>
+      <text class="t6" x="1082" y="130">单层卷积</text>
+      <rect class="blk neu" x="1050" y="188" width="64" height="64" rx="8"/>
+      <text class="t3" x="1082" y="210">out_1</text>
+      <text class="t4" x="1082" y="226">1×1 conv</text>
+      <text class="t6" x="1082" y="242">单层卷积</text>
+      <rect class="blk neu" x="1050" y="300" width="64" height="64" rx="8"/>
+      <text class="t3" x="1082" y="322">out_2</text>
+      <text class="t4" x="1082" y="338">1×1 conv</text>
+      <text class="t6" x="1082" y="354">单层卷积</text>
+      <rect class="blk neu" x="1050" y="412" width="64" height="64" rx="8"/>
+      <text class="t3" x="1082" y="434">out_3</text>
+      <text class="t4" x="1082" y="450">1×1 conv</text>
+      <text class="t6" x="1082" y="466">单层卷积</text>
+
+      <rect x="1040" y="62" width="86" height="428" rx="10" fill="none" stroke="var(--rule)" stroke-width="1.5" stroke-dasharray="4 4"/>
+      <text class="t4" x="1083" y="510">4 路深监督</text>
+
+      <!-- 底部说明 -->
+      <text class="hd2" x="8" y="620" text-anchor="start">箭头只表示跨分辨率的算子（MaxPool ↓2 / Upsample ×2）；ResNet 块在方框内部，数量见每格第三行。</text>
+      <text class="hd2" x="8" y="644" text-anchor="start">解码器入口的圆点即 cat：把「同分辨率跳连特征」与「上一级上采样结果」沿通道拼接，再送进该阶段的 ResNet 块。</text>
+      <text class="hd2" x="8" y="668" text-anchor="start">全网 16 个 ResNet 块 = 1(enc_0) + 2×7(enc_1~3, middle, dec_1~3) + 1(dec_0)；conv_init 与 5 个输出头均为单层卷积，不含 ResNet。</text>
+    </svg>
+  </div>
+  <div class="cap">图 1：横向 U 型布局，每行的 y 位置对应特征图分辨率。方框第三行写明该阶段的 ResNet 块数量；箭头上的文字是跨分辨率算子；解码器左边缘的圆点＋<code>cat</code> 标出拼接位置。</div>
+
+  <div class="viz" style="margin-top:14px">
+    <table class="ops">
+      <thead>
+        <tr><th>阶段</th><th>输出分辨率</th><th>算子链（按执行顺序）</th><th>ResNet 块数</th><th>参数量</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>conv_init</code></td><td class="n">256²</td><td>Conv2d(3, 16, 1)</td><td class="n">0</td><td class="n">64</td></tr>
+        <tr><td><code>encoder_0</code></td><td class="n">256²</td><td>ResNet ×1</td><td class="n">1</td><td class="n">4,834</td></tr>
+        <tr><td><code>encoder_1</code></td><td class="n">128²</td><td><b>MaxPool ↓2</b> → ResNet ×2</td><td class="n">2</td><td class="n">33,700</td></tr>
+        <tr><td><code>encoder_2</code></td><td class="n">64²</td><td><b>MaxPool ↓2</b> → ResNet ×2</td><td class="n">2</td><td class="n">133,252</td></tr>
+        <tr><td><code>encoder_3</code></td><td class="n">32²</td><td><b>MaxPool ↓2</b> → ResNet ×2</td><td class="n">2</td><td class="n">530,500</td></tr>
+        <tr><td><code>middle_layer</code></td><td class="n">16²</td><td><b>MaxPool ↓2</b> → ResNet ×2</td><td class="n">2</td><td class="n">2,117,572</td></tr>
+        <tr><td><code>decoder_3</code></td><td class="n">32²</td><td><b>cat</b>(enc_3, ↑middle) → ResNet ×2</td><td class="n">2</td><td class="n">940,100</td></tr>
+        <tr><td><code>decoder_2</code></td><td class="n">64²</td><td><b>cat</b>(enc_2, ↑dec_3) → ResNet ×2</td><td class="n">2</td><td class="n">235,652</td></tr>
+        <tr><td><code>decoder_1</code></td><td class="n">128²</td><td><b>cat</b>(enc_1, ↑dec_2) → ResNet ×2</td><td class="n">2</td><td class="n">59,300</td></tr>
+        <tr><td><code>decoder_0</code></td><td class="n">256²</td><td><b>cat</b>(enc_0, ↑dec_1) → ResNet ×1</td><td class="n">1</td><td class="n">10,258</td></tr>
+        <tr><td><code>output_0…3</code></td><td class="n">256²/128²/64²/32²</td><td>各自一个 Conv2d(C, 1, 1)（1×1 输出头）</td><td class="n">0</td><td class="n">17 / 33 / 65 / 129</td></tr>
+        <tr><td><code>final</code></td><td class="n">256²</td><td><b>cat</b>(↑4 路输出) → Conv2d(4, 1, 3, 1, 1)</td><td class="n">0</td><td class="n">37</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="cap">表 1：逐阶段算子链（与 <code>forward()</code> 逐行对应）。↑ 表示「上采样到该分辨率」。合计 16 个 ResNet 块、4,065,513 参数。</div>
+
+  <!-- ==================== 图 2 ==================== -->
+  <h2>图 2 · ResNet 块内部（含 CA / SA 注意力）</h2>
+  <div class="viz">
+    <svg class="narrow" viewBox="0 0 580 706" role="img" aria-label="ResNet 残差块内部：双 3×3 卷积、BN、通道注意力、空间注意力、残差相加">
+      <defs>
+        <marker id="ah2" viewBox="0 0 10 10" refX="9.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" class="ahp"/>
+        </marker>
+      </defs>
+
+      <text class="hd2" x="20" y="26" text-anchor="start">x　输入特征　B × C_in × H × W</text>
+
+      <!-- 主路径 -->
+      <line class="flow" x1="180" y1="16" x2="180" y2="62" marker-end="url(#ah2)"/>
+
+      <rect class="blk neu" x="80"  y="66"  width="200" height="54" rx="8"/>
+      <text class="t"  x="180" y="90">conv1　3×3，padding=1</text>
+      <text class="t2" x="180" y="108">C_in → C_out（含 bias）</text>
+
+      <line class="flow" x1="180" y1="120" x2="180" y2="152" marker-end="url(#ah2)"/>
+      <rect class="blk neu" x="80"  y="156" width="200" height="44" rx="8"/>
+      <text class="t"  x="180" y="183">BatchNorm2d</text>
+
+      <line class="flow" x1="180" y1="200" x2="180" y2="232" marker-end="url(#ah2)"/>
+      <rect class="blk neu" x="80"  y="236" width="200" height="44" rx="8"/>
+      <text class="t"  x="180" y="263">ReLU（inplace）</text>
+
+      <line class="flow" x1="180" y1="280" x2="180" y2="312" marker-end="url(#ah2)"/>
+      <rect class="blk neu" x="80"  y="316" width="200" height="54" rx="8"/>
+      <text class="t"  x="180" y="340">conv2　3×3，padding=1</text>
+      <text class="t2" x="180" y="358">C_out → C_out（含 bias）</text>
+
+      <line class="flow" x1="180" y1="370" x2="180" y2="402" marker-end="url(#ah2)"/>
+      <rect class="blk neu" x="80"  y="406" width="200" height="44" rx="8"/>
+      <text class="t"  x="180" y="433">BatchNorm2d</text>
+
+      <!-- 注意力 -->
+      <line class="flow" x1="180" y1="450" x2="180" y2="482" marker-end="url(#ah2)"/>
+      <rect class="blk att" x="80"  y="486" width="200" height="56" rx="8"/>
+      <text class="t"  x="180" y="510">ChannelAttention</text>
+      <text class="t2" x="180" y="528">out = ca(out) * out</text>
+
+      <line class="flow" x1="180" y1="542" x2="180" y2="574" marker-end="url(#ah2)"/>
+      <rect class="blk att" x="80"  y="578" width="200" height="56" rx="8"/>
+      <text class="t"  x="180" y="602">SpatialAttention</text>
+      <text class="t2" x="180" y="620">out = sa(out) * out</text>
+
+      <line class="flow" x1="180" y1="634" x2="180" y2="652"/>
+      <!-- 加号 -->
+      <circle cx="180" cy="666" r="13" fill="var(--surface)" stroke="var(--flow)" stroke-width="2"/>
+      <line x1="173" y1="666" x2="187" y2="666" stroke="var(--flow)" stroke-width="2"/>
+      <line x1="180" y1="659" x2="180" y2="673" stroke="var(--flow)" stroke-width="2"/>
+      <text class="lbl" x="202" y="648" style="text-anchor:start">out += residual</text>
+
+      <!-- shortcut 支路 -->
+      <circle class="jn" cx="180" cy="32" r="3.5"/>
+      <line class="flow" x1="180" y1="32" x2="430" y2="32"/>
+      <text class="hd2" x="446" y="28" text-anchor="start">shortcut 支路</text>
+      <line class="flow" x1="430" y1="32" x2="430" y2="306" marker-end="url(#ah2)"/>
+      <rect class="blk neu" x="330" y="310" width="200" height="62" rx="8"/>
+      <text class="t"  x="430" y="334">conv 1×1 + BN</text>
+      <text class="t2" x="430" y="352">仅当 stride≠1 或 C_in≠C_out</text>
+      <line class="flow" x1="430" y1="372" x2="430" y2="666"/>
+      <line class="flow" x1="430" y1="666" x2="196" y2="666" marker-end="url(#ah2)"/>
+
+      <text class="hd2" x="20" y="702" text-anchor="start">通道数相同时 shortcut 为 None，residual 直接就是 x；此时块内无 1×1 卷积。</text>
+    </svg>
+  </div>
+  <div class="cap">图 2：每个 ResNet 块 = 双 3×3 卷积（带 bias）+ BN + CBAM 式注意力（CA、SA 串行，各自以乘法重加权）+ 残差相加。全网 16 个块，注意力部分合计仅 28,768 参数（占全网 0.71%）。</div>
+
+  <!-- ==================== 图 3 ==================== -->
+  <h2>图 3 · 输出头与融合（4 路深监督 → final → pred）</h2>
+  <div class="viz">
+    <svg viewBox="0 0 900 300" role="img" aria-label="四路深监督输出经上采样对齐到 256 后拼接，由 final 卷积融合为最终预测">
+      <defs>
+        <marker id="ah3" viewBox="0 0 10 10" refX="9.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" class="ahp"/>
+        </marker>
+      </defs>
+
+      <text class="hd2" x="20"  y="20" text-anchor="start">4 路输出头</text>
+      <text class="hd2" x="210" y="20" text-anchor="start">对齐到 256²</text>
+
+      <rect class="blk neu" x="20" y="34" width="150" height="46" rx="8"/>
+      <text class="t3" x="95" y="54">mask0</text><text class="t4" x="95" y="71">1×256×256</text>
+      <rect class="blk neu" x="210" y="34" width="110" height="46" rx="8"/>
+      <text class="t2" x="265" y="62">不变</text>
+      <line class="flow" x1="172" y1="57" x2="204" y2="57" marker-end="url(#ah3)"/>
+
+      <rect class="blk neu" x="20" y="96" width="150" height="46" rx="8"/>
+      <text class="t3" x="95" y="116">mask1</text><text class="t4" x="95" y="133">1×128×128</text>
+      <rect class="blk att" x="210" y="96" width="110" height="46" rx="8"/>
+      <text class="t2" x="265" y="124">up　×2</text>
+      <line class="flow" x1="172" y1="119" x2="204" y2="119" marker-end="url(#ah3)"/>
+
+      <rect class="blk neu" x="20" y="158" width="150" height="46" rx="8"/>
+      <text class="t3" x="95" y="178">mask2</text><text class="t4" x="95" y="195">1×64×64</text>
+      <rect class="blk att" x="210" y="158" width="110" height="46" rx="8"/>
+      <text class="t2" x="265" y="186">up_4　×4</text>
+      <line class="flow" x1="172" y1="181" x2="204" y2="181" marker-end="url(#ah3)"/>
+
+      <rect class="blk neu" x="20" y="220" width="150" height="46" rx="8"/>
+      <text class="t3" x="95" y="240">mask3</text><text class="t4" x="95" y="257">1×32×32</text>
+      <rect class="blk att" x="210" y="220" width="110" height="46" rx="8"/>
+      <text class="t2" x="265" y="248">up_8　×8</text>
+      <line class="flow" x1="172" y1="243" x2="204" y2="243" marker-end="url(#ah3)"/>
+
+      <!-- 汇聚到 cat -->
+      <line class="flow" x1="322" y1="57"  x2="386" y2="128"/>
+      <line class="flow" x1="322" y1="119" x2="386" y2="140"/>
+      <line class="flow" x1="322" y1="181" x2="386" y2="160"/>
+      <line class="flow" x1="322" y1="243" x2="386" y2="172"/>
+      <rect class="blk att" x="390" y="110" width="170" height="76" rx="8"/>
+      <text class="t"  x="475" y="140">torch.cat(dim=1)</text>
+      <text class="t2" x="475" y="159">→ 4 × 256 × 256</text>
+
+      <line class="flow" x1="562" y1="148" x2="588" y2="148" marker-end="url(#ah3)"/>
+      <rect class="blk att" x="592" y="110" width="150" height="76" rx="8"/>
+      <text class="t"  x="667" y="140">self.final</text>
+      <text class="t2" x="667" y="159">Conv2d(4, 1, 3, pad 1)</text>
+
+      <line class="flow" x1="744" y1="148" x2="770" y2="148" marker-end="url(#ah3)"/>
+      <rect class="blk dec" x="774" y="110" width="106" height="76" rx="8"/>
+      <text class="t"  x="827" y="140">pred</text>
+      <text class="t2" x="827" y="159">1×256×256</text>
+      <text class="t4" x="827" y="176">原始 logit</text>
+
+      <text class="hd2" x="20" y="290" text-anchor="start">四路输出头不只是「辅助损失」—— 它们同时是 final 的输入，推理时四路都必须计算。</text>
+    </svg>
+  </div>
+  <div class="cap">图 3：mask0 与 pred 同为 256²，mask1/2/3 需分别 ×2/×4/×8 上采样对齐后沿通道拼接，再由 3×3 卷积压成 1 通道。返回值是原始 logit，未经 sigmoid。</div>
+
+  <!-- ==================== 图 4 ==================== -->
+  <h2>图 4 · 两种前向路径（warm_flag 开关）</h2>
+  <div class="viz">
+    <svg viewBox="0 0 900 300" role="img" aria-label="warm_flag 为假时仅单路输出激活，为真时四路输出与融合层全部激活">
+      <defs>
+        <marker id="ah4" viewBox="0 0 10 10" refX="9.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" class="ahp"/>
+        </marker>
+      </defs>
+
+      <!-- 左：warm_flag = False -->
+      <rect x="8" y="8" width="436" height="284" rx="12" fill="none" stroke="var(--rule)" stroke-width="1.5"/>
+      <text class="hd"  x="24" y="36" text-anchor="start">warm_flag = False</text>
+      <text class="hd2" x="24" y="56" text-anchor="start">预热期：epoch ≤ warm_epoch（默认前 6 轮）</text>
+      <text class="hd2" x="24" y="78" text-anchor="start">返回：masks = []　pred</text>
+
+      <rect class="blk neu" x="24" y="94" width="104" height="44" rx="8"/>
+      <text class="t3" x="76" y="121">out_0 激活</text>
+      <rect class="blk dim" x="24" y="146" width="104" height="36" rx="8"/>
+      <text class="t4" x="76" y="169">out_1</text>
+      <rect class="blk dim" x="24" y="188" width="104" height="36" rx="8"/>
+      <text class="t4" x="76" y="211">out_2</text>
+      <rect class="blk dim" x="24" y="230" width="104" height="36" rx="8"/>
+      <text class="t4" x="76" y="253">out_3</text>
+
+      <line class="flow" x1="130" y1="116" x2="166" y2="116" marker-end="url(#ah4)"/>
+      <rect class="blk dec" x="170" y="94" width="112" height="44" rx="8"/>
+      <text class="t3" x="226" y="115">pred</text>
+      <text class="t4" x="226" y="131">1×256×256</text>
+
+      <rect class="blk dim" x="170" y="146" width="112" height="62" rx="8"/>
+      <text class="t4" x="226" y="172">self.final</text>
+      <text class="t4" x="226" y="190">未参与</text>
+
+      <text class="hd2" x="170" y="234" text-anchor="start">pred 即 output_0 的输出</text>
+      <text class="hd2" x="170" y="256" text-anchor="start">out_1/2/3 与 final 无梯度</text>
+
+      <!-- 右：warm_flag = True -->
+      <rect x="464" y="8" width="428" height="284" rx="12" fill="none" stroke="var(--rule)" stroke-width="1.5"/>
+      <text class="hd"  x="480" y="36" text-anchor="start">warm_flag = True</text>
+      <text class="hd2" x="480" y="56" text-anchor="start">预热结束 / 测试模式（warm_epoch 置 −1）</text>
+
+      <rect class="blk neu" x="480" y="76"  width="112" height="40" rx="8"/>
+      <text class="t4" x="536" y="101">out_0 → mask0</text>
+      <rect class="blk neu" x="480" y="124" width="112" height="40" rx="8"/>
+      <text class="t4" x="536" y="149">out_1 → mask1</text>
+      <rect class="blk neu" x="480" y="172" width="112" height="40" rx="8"/>
+      <text class="t4" x="536" y="197">out_2 → mask2</text>
+      <rect class="blk neu" x="480" y="220" width="112" height="40" rx="8"/>
+      <text class="t4" x="536" y="245">out_3 → mask3</text>
+
+      <line class="flow" x1="594" y1="96"  x2="622" y2="132"/>
+      <line class="flow" x1="594" y1="144" x2="622" y2="144"/>
+      <line class="flow" x1="594" y1="192" x2="622" y2="158"/>
+      <line class="flow" x1="594" y1="240" x2="622" y2="170"/>
+      <rect class="blk att" x="626" y="110" width="106" height="72" rx="8"/>
+      <text class="t"  x="679" y="140">self.final</text>
+      <text class="t2" x="679" y="159">融合 4 路</text>
+
+      <line class="flow" x1="734" y1="146" x2="756" y2="146" marker-end="url(#ah4)"/>
+      <rect class="blk dec" x="760" y="122" width="104" height="48" rx="8"/>
+      <text class="t3" x="812" y="143">pred</text>
+      <text class="t4" x="812" y="159">1×256×256</text>
+
+      <text class="hd2" x="480" y="280" text-anchor="start">返回：masks = [mask0…mask3]　pred　→ 5 项损失，全部参与梯度</text>
+    </svg>
+  </div>
+  <div class="cap">图 4：warm_flag 决定走哪个分支。预热期刻意关掉深监督与融合层，先用最浅的输出把主干训稳；预热结束后四路输出头与 final 才开始接收梯度。测试模式把 warm_epoch 置为 −1，保证 tag 恒为 True，使加载进来的 final 权重真正生效。</div>
+</div>
+</body>
+</html>

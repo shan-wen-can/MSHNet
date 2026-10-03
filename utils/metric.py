@@ -1,119 +1,70 @@
 import  numpy as np
-import torch.nn as nn
 import torch
 from skimage import measure
-import  numpy
-
-class ROCMetric():
-    """Computes pixAcc and mIoU metric scores
-    """
-    def __init__(self, nclass, bins):  #bin的意义实际上是确定ROC曲线上的threshold取多少个离散值
-        super(ROCMetric, self).__init__()
-        self.nclass = nclass
-        self.bins = bins
-        self.tp_arr = np.zeros(self.bins+1)
-        self.pos_arr = np.zeros(self.bins+1)
-        self.fp_arr = np.zeros(self.bins+1)
-        self.neg_arr = np.zeros(self.bins+1)
-        self.class_pos=np.zeros(self.bins+1)
-        # self.reset()
-
-    def update(self, preds, labels):
-        for iBin in range(self.bins+1):
-            score_thresh = (iBin + 0.0) / self.bins
-            # print(iBin, "-th, score_thresh: ", score_thresh)
-            i_tp, i_pos, i_fp, i_neg,i_class_pos = cal_tp_pos_fp_neg(preds, labels, self.nclass,score_thresh)
-            self.tp_arr[iBin]   += i_tp
-            self.pos_arr[iBin]  += i_pos
-            self.fp_arr[iBin]   += i_fp
-            self.neg_arr[iBin]  += i_neg
-            self.class_pos[iBin]+=i_class_pos
-
-    def get(self):
-
-        tp_rates    = self.tp_arr / (self.pos_arr + 0.001)
-        fp_rates    = self.fp_arr / (self.neg_arr + 0.001)
-
-        recall      = self.tp_arr / (self.pos_arr   + 0.001)
-        precision   = self.tp_arr / (self.class_pos + 0.001)
-
-
-        return tp_rates, fp_rates, recall, precision
-
-    def reset(self):
-
-        self.tp_arr   = np.zeros([11])
-        self.pos_arr  = np.zeros([11])
-        self.fp_arr   = np.zeros([11])
-        self.neg_arr  = np.zeros([11])
-        self.class_pos= np.zeros([11])
-
-
 
 class PD_FA():
-    def __init__(self, nclass, bins, size):
+    def __init__(self, threshold, size):
         super(PD_FA, self).__init__()
-        self.nclass = nclass
-        self.bins = bins
-        self.image_area_total = []
-        self.image_area_match = []
-        self.FA = np.zeros(self.bins+1)
-        self.PD = np.zeros(self.bins + 1)
-        self.target= np.zeros(self.bins + 1)
-        self.size = size
-    def update(self, preds, labels):
-        
-        for iBin in range(self.bins+1):
-            score_thresh = iBin * (255/self.bins)
-            predits  = np.array((preds > score_thresh).cpu()).astype('int64')
-            
-            predits = np.reshape(predits, (self.size, self.size))  
-            labelss = np.array((labels).cpu()).astype('int64')  
-            labelss = np.reshape(labelss, (self.size, self.size))  
+        if not 0 <= threshold <= 1:
+            raise ValueError('threshold must be between 0 and 1')
+        self.threshold = threshold  #概率阈值
+        self.size = size  #图像边长256
+        self.image_area_total = [] #全部区域
+        self.image_area_match = [] #匹配区域
+        self.reset()
 
-            image = measure.label(predits, connectivity=2)
-            coord_image = measure.regionprops(image)
-            label = measure.label(labelss , connectivity=2)
-            coord_label = measure.regionprops(label)
+    def update(self, preds, labels): #接收预测值和标签
+        # 模型输出是原始 logit，先映射为概率再按单一阈值二值化。
+        predits = (torch.sigmoid(preds) >= self.threshold).cpu().numpy().astype('int64')
+        predits = np.reshape(predits, (self.size, self.size))  #预测二值图
+        labelss = (labels > 0).cpu().numpy().astype('int64')
+        labelss = np.reshape(labelss, (self.size, self.size))  #标签二值图
 
-            self.target[iBin]    += len(coord_label)
-            self.image_area_total = []
-            self.image_area_match = []
-            self.distance_match   = []
-            self.dismatch         = []
+        # 联通域分析
+        image = measure.label(predits, connectivity=2)#给每个独立的联通区域分配不同的编号
+        coord_image = measure.regionprops(image)#对每个联通区域提取属性，返回一个区域属性列表
+        label = measure.label(labelss, connectivity=2)#同上
+        coord_label = measure.regionprops(label)#同上
 
-            for K in range(len(coord_image)):
-                area_image = np.array(coord_image[K].area)
-                self.image_area_total.append(area_image)
+        self.target += len(coord_label)#统计标签目标数量
+        self.image_area_total = []#统计所有预测目标面积
+        self.image_area_match = []#统计可匹配的预测目标面积
+        self.distance_match = []#统计匹配的预测点与目标点的距离
+        self.dismatch = []#统计未匹配的预测目标面积
 
-            for i in range(len(coord_label)):
-                centroid_label = np.array(list(coord_label[i].centroid))
-                for m in range(len(coord_image)):
-                    centroid_image = np.array(list(coord_image[m].centroid))
-                    distance = np.linalg.norm(centroid_image - centroid_label)
-                    area_image = np.array(coord_image[m].area)
-                    if distance < 3:
-                        self.distance_match.append(distance)
-                        self.image_area_match.append(area_image)
+        for K in range(len(coord_image)):#添加预测图每个目标面积
+            area_image = np.array(coord_image[K].area)
+            self.image_area_total.append(area_image)
 
-                        del coord_image[m]
-                        break
+        for i in range(len(coord_label)):#对标签的所有目标做循环
+            centroid_label = np.array(list(coord_label[i].centroid))#得到第i个标签中心坐标
+            for m in range(len(coord_image)):#对预测的所有目标做循环
+                centroid_image = np.array(list(coord_image[m].centroid))#得到第m个预测中心坐标
+                distance = np.linalg.norm(centroid_image - centroid_label)#计算距离，输入值为向量
+                area_image = np.array(coord_image[m].area)#得到第m个预测面积
+                if distance < 3:
+                    self.distance_match.append(distance)#添加匹配的距离
+                    self.image_area_match.append(area_image)#添加匹配的预测面积
 
-            self.dismatch = [x for x in self.image_area_total if x not in self.image_area_match]
-            self.FA[iBin]+=np.sum(self.dismatch)
-            self.PD[iBin]+=len(self.distance_match)
+                    del coord_image[m]#匹配成功删除该预测区域
+                    break
+
+        self.dismatch = [x for x in self.image_area_total if x not in self.image_area_match]#统计未匹配的预测目标面积
+        self.FA += np.sum(self.dismatch)#统计未匹配的预测到的总像素数量FP
+        self.PD += len(self.distance_match)#统计匹配到的数量TP个数
 
     def get(self,img_num):
 
         Final_FA =  self.FA / ((self.size*self.size) * img_num)
-        Final_PD =  self.PD /self.target
+        Final_PD = self.PD / self.target if self.target else 0.0
 
         return Final_FA,Final_PD
 
 
-    def reset(self):
-        self.FA  = np.zeros([self.bins+1])
-        self.PD  = np.zeros([self.bins+1])
+    def reset(self):     #清零
+        self.FA = 0.0
+        self.PD = 0.0
+        self.target = 0
 
 class mIoU():
 
@@ -214,4 +165,3 @@ def batch_intersection_union(output, target, nclass):
     assert (area_inter <= area_union).all(), \
         "Error: Intersection area should be smaller than Union area"
     return area_inter, area_union
-

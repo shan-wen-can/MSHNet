@@ -1,4 +1,4 @@
-from utils.data import *
+﻿from utils.data import *
 from utils.metric import *
 from argparse import ArgumentParser
 import torch.utils.data as Data
@@ -9,18 +9,37 @@ from tqdm import tqdm
 import os.path as osp
 import os
 import time
+import random
+import numpy as np
+
+
+def set_seed(seed):
+    """Set random seeds used by training for reproducible experiments."""
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed(seed)
+        torch.cuda.manual_seed_all(seed)
+    if torch.backends.cudnn.is_available():
+        torch.backends.cudnn.deterministic = True
+        torch.backends.cudnn.benchmark = False
 
 def parse_args():
     parser = ArgumentParser(description='Implement of model')
-    parser.add_argument('--dataset-dir', type=str, default='dataset/NUDT-SIRST')
+    parser.add_argument('--dataset-dir', type=str, default='dataset/IRSTD-1K')
     parser.add_argument('--batch-size', type=int, default=16)
     parser.add_argument('--epochs', type=int, default=400)
     parser.add_argument('--lr', type=float, default=0.05)
     parser.add_argument('--warm-epoch', type=int, default=5)
     parser.add_argument('--base-size', type=int, default=256)
     parser.add_argument('--crop-size', type=int, default=256)
-    parser.add_argument('--mode', type=str, default='test')
+    parser.add_argument('--mode', type=str, default='train')
     parser.add_argument('--weight-path', type=str, default='weight/NUDT-SIRST-2026-09-25-21/best_weight.pkl')
+    parser.add_argument('--seed', type=int, default=42,
+                        help='random seed for reproducible training')
+    parser.add_argument('--pd-fa-threshold', type=float, default=0.5,
+                        help='sigmoid probability threshold used by PD_FA')
     args = parser.parse_args()
     return args
 
@@ -48,7 +67,7 @@ class Trainer(object):
 
         self.down = nn.MaxPool2d(2, 2)#配置下采样池化层
         self.loss_fun = SLSIoULoss()  #配置损失函数
-        self.PD_FA = PD_FA(1, 10, args.base_size)#传入类别数、阈值挡位、图像边长
+        self.PD_FA = PD_FA(args.pd_fa_threshold, args.base_size)#传入概率阈值和图像边长
         self.mIoU = mIoU(1)#传入类别数
         self.best_iou = 0 #记录最好的IOU
         self.warm_epoch = args.warm_epoch#先用最浅的输出把主干网络训稳，再打开深监督和融合层
@@ -129,17 +148,18 @@ class Trainer(object):
                     with open(osp.join(self.save_folder, 'metric.log'), 'a') as f:
                         f.write('{} - {:04d}\t - IoU {:.4f}\t - PD {:.4f}\t - FA {:.4f}\n' .
                             format(time.strftime('%Y-%m-%d-%H-%M-%S',time.localtime(time.time())), 
-                                epoch, self.best_iou, PD[0], FA[0] * 1000000))#写日志
+                                epoch, self.best_iou, PD, FA * 1000000))#写日志
  
             elif self.mode == 'test':#测试模式直接打印
                 print('mIoU: '+str(mean_IoU)+'\n')
-                print('Pd: '+str(PD[0])+'\n')
-                print('Fa: '+str(FA[0]*1000000)+'\n')
+                print('Pd: '+str(PD)+'\n')
+                print('Fa: '+str(FA*1000000)+'\n')
 
 
          
 if __name__ == '__main__':
     args = parse_args()#加载参数
+    set_seed(args.seed)
     trainer = Trainer(args)
     
     if trainer.mode=='train':
@@ -149,3 +169,6 @@ if __name__ == '__main__':
     else:
         trainer.test(1)
  
+
+
+

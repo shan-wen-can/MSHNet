@@ -27,7 +27,7 @@ def set_seed(seed):
 
 def parse_args():
     parser = ArgumentParser(description='Implement of model')
-    parser.add_argument('--dataset-dir', type=str, default='dataset/IRSTD-1K')
+    parser.add_argument('--dataset-dir', type=str, default='dataset/NUDT-SIRST')
     parser.add_argument('--batch-size', type=int, default=16)
     parser.add_argument('--epochs', type=int, default=400)
     parser.add_argument('--lr', type=float, default=0.05)
@@ -68,7 +68,7 @@ class Trainer(object):
         self.down = nn.MaxPool2d(2, 2)#配置下采样池化层
         self.loss_fun = SLSIoULoss()  #配置损失函数
         self.PD_FA = PD_FA(args.pd_fa_threshold, args.base_size)#传入概率阈值和图像边长
-        self.mIoU = mIoU(1)#传入类别数
+        self.mIoU = mIoU()#二分类任务无需传入类别数
         self.best_iou = 0 #记录最好的IOU
         self.warm_epoch = args.warm_epoch#先用最浅的输出把主干网络训稳，再打开深监督和融合层
 
@@ -119,7 +119,7 @@ class Trainer(object):
         self.model.eval()#切换为评估模式
         self.mIoU.reset()#初始化mIoU
         self.PD_FA.reset()#初始化PD和FA
-        tbar = tqdm(self.val_loader)#设置进度条
+        tbar = tqdm(self.val_loader)
         tag = False#关闭标签
         with torch.no_grad():#不更新梯度
             for i, (data, mask) in enumerate(tbar):
@@ -134,12 +134,10 @@ class Trainer(object):
 
                 self.mIoU.update(pred, labels)#更新mIoU（labels 是已搬到GPU的mask副本）
                 self.PD_FA.update(pred, labels)#更新PD和FA
-                _, mean_IoU = self.mIoU.get()#得到平均mIoU
-
-                tbar.set_description('Epoch %d, IoU %.4f' % (epoch, mean_IoU))#更新进度条
+                _, mean_IoU = self.mIoU.get()
+                tbar.set_description('Epoch %d, IoU %.4f' % (epoch, mean_IoU))  # 设置进度条
             FA, PD = self.PD_FA.get(len(self.val_loader))#得到PD和FA
-            _, mean_IoU = self.mIoU.get()#得到平均mIoU
-
+            _, mean_IoU = self.mIoU.get()#测试完成后统一计算平均mIoU
             
             if self.mode == 'train':
                 if mean_IoU > self.best_iou:
@@ -169,6 +167,3 @@ if __name__ == '__main__':
     else:
         trainer.test(1)
  
-
-
-

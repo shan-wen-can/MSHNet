@@ -34,7 +34,7 @@ def parse_args():
     parser.add_argument('--warm-epoch', type=int, default=5)
     parser.add_argument('--base-size', type=int, default=256)
     parser.add_argument('--crop-size', type=int, default=256)
-    parser.add_argument('--mode', type=str, default='train')
+    parser.add_argument('--mode', type=str, default='train',help='train or test')
     parser.add_argument('--weight-path', type=str, default='weight/NUDT-SIRST-2026-09-25-21/best_weight.pkl')
     parser.add_argument('--seed', type=int, default=42,
                         help='random seed for reproducible training')

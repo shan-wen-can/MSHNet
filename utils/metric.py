@@ -15,10 +15,18 @@ class PD_FA():
 
     def update(self, preds, labels): #接收预测值和标签
         # 模型输出是原始 logit，先映射为概率再按单一阈值二值化。
-        predits = (torch.sigmoid(preds) >= self.threshold).cpu().numpy().astype('int64')
-        predits = np.reshape(predits, (self.size, self.size))  #预测二值图
-        labelss = (labels > 0).cpu().numpy().astype('int64')
-        labelss = np.reshape(labelss, (self.size, self.size))  #标签二值图
+        if preds.shape != labels.shape or preds.ndim != 4 or preds.shape[1] != 1:
+            raise ValueError('PD_FA expects matching [B, 1, H, W] tensors')
+
+        predits = (torch.sigmoid(preds) >= self.threshold).cpu().numpy().astype('int64')[:, 0]#返回预测[B, H, W]
+        labelss = (labels > 0).cpu().numpy().astype('int64')[:, 0]#返回目标[B, H, W]
+        self.image_count += predits.shape[0]#图片计数
+
+        for predit, label in zip(predits, labelss):  #取出对应的预测和标签
+            self._update_single(predit, label)
+
+    def _update_single(self, predits, labelss):
+        # 每张图片独立做连通域分析，避免 batch 内样本互相连接。
 
         # 联通域分析
         image = measure.label(predits, connectivity=2)#给每个独立的联通区域分配不同的编号
@@ -53,9 +61,9 @@ class PD_FA():
         self.FA += np.sum(self.dismatch)#统计未匹配的预测到的总像素数量FP
         self.PD += len(self.distance_match)#统计匹配到的数量TP个数
 
-    def get(self,img_num):
+    def get(self):
 
-        Final_FA =  self.FA / ((self.size*self.size) * img_num)
+        Final_FA = self.FA / ((self.size * self.size) * self.image_count) if self.image_count else 0.0
         Final_PD = self.PD / self.target if self.target else 0.0
 
         return Final_FA,Final_PD
@@ -65,6 +73,7 @@ class PD_FA():
         self.FA = 0.0
         self.PD = 0.0
         self.target = 0
+        self.image_count = 0
 
 class mIoU():
 
@@ -73,22 +82,19 @@ class mIoU():
         self.reset() #初始化
 
     def update(self, preds, labels):
-        if preds.shape != labels.shape or preds.ndim != 4 or preds.shape[0] != 1:
-            raise ValueError('mIoU expects one prediction and label with shape [1, 1, H, W]')
+        if preds.shape != labels.shape or preds.ndim != 4 or preds.shape[1] != 1:
+            raise ValueError('mIoU expects matching [B, 1, H, W] tensors')
 
-        # 验证集 DataLoader 的 batch size 固定为 1，因此每次 update 统计一张图。
-        predict = preds[0, 0] > 0#转换为二值布尔图
-        target = labels[0, 0] > 0
+        predict = preds[:, 0] > 0
+        target = labels[:, 0] > 0
+        for pred, label in zip(predict, target):
+            pixel_correct = (pred & label).float().sum().item()#TP
+            pixel_labeled = label.float().sum().item()#TP+FN
+            union = (pred | label).float().sum().item()#TP+FP+FN
 
-        pixel_correct = (predict & target).float().sum()#TP
-        pixel_labeled = target.float().sum()#TP+FN
-        intersection = pixel_correct
-        union = (predict | target).float().sum()#TP+TF+FN
-
-        self.total_correct += pixel_correct.item()
-        self.total_label += pixel_labeled.item()
-        union_value = union.item()
-        self.image_ious.append(1.0 if union_value == 0 else intersection.item() / union_value)
+            self.total_correct += pixel_correct
+            self.total_label += pixel_labeled
+            self.image_ious.append(1.0 if union == 0 else pixel_correct / union)
 
 
     def get(self):

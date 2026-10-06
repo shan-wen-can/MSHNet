@@ -12,7 +12,11 @@ class IRSTD_Dataset(Data.Dataset):
         if mode == 'train':
             txtfile = 'train.txt'
         elif mode == 'val':
+            txtfile = 'val.txt'
+        elif mode == 'test':
             txtfile = 'test.txt'
+        else:
+            raise ValueError("Unknown dataset mode: %s" % mode)
 
         self.list_dir = osp.join(dataset_dir, txtfile) #配置路径
         self.imgs_dir = osp.join(dataset_dir, 'images')#图像
@@ -41,7 +45,7 @@ class IRSTD_Dataset(Data.Dataset):
 
         if self.mode == 'train':
             img, mask = self._sync_transform(img, mask)#训练模式图像变换
-        elif self.mode == 'val':
+        elif self.mode in ('val', 'test'):
             img, mask = self._testval_sync_transform(img, mask)#验证模式图像变换
         else:
             raise ValueError("Unkown self.mode")

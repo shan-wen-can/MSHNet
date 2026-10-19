@@ -28,20 +28,22 @@ def set_seed(seed):
 def parse_args():
     parser = ArgumentParser(description='Implement of model')
     parser.add_argument('--mode', type=str, default='train', help='train or test')
-    parser.add_argument('--dataset-dir', type=str, default='dataset/IRSTD-1K')
-    parser.add_argument('--weight-path', type=str, default='weight/IRSTD-1K-2026-10-04-21/best_weight.pkl')
-    parser.add_argument('--batch-size', type=int, default=32)
-    parser.add_argument('--eval-batch-size', type=int, default=32,
+    parser.add_argument('--dataset-dir', type=str, default='dataset/NUDT-SIRST',
+                        help='dataset/IRSTD-1K  dataset/NUAA-SIRST  dataset/NUDT-SIRST')
+    parser.add_argument('--weight-path', type=str, default='',
+                        help='weight/IRSTD-1K-2026-10-04-21/best_weight.pkl')
+    parser.add_argument('--batch-size', type=int, default=16)
+    parser.add_argument('--eval-batch-size', type=int, default=16,
                         help='batch size used for validation and test')
     parser.add_argument('--epochs', type=int, default=400)
     parser.add_argument('--lr', type=float, default=0.05)
-    parser.add_argument('--warm-epoch', type=int, default=5)
+    parser.add_argument('--warm-epoch', type=int, default=15)
     parser.add_argument('--base-size', type=int, default=256)
     parser.add_argument('--crop-size', type=int, default=256)
     parser.add_argument('--seed', type=int, default=42,
-                        help='random seed for reproducible training')
+                        help='42, 123, 202')
     parser.add_argument('--pd-fa-threshold', type=float, default=0.5,
-                        help='sigmoid probability threshold used by PD_FA')
+                        help='probability threshold used by IoU, mIoU, PD and FA')
     args = parser.parse_args()
     return args
 
@@ -78,9 +80,8 @@ class Trainer(object):
 
         self.down = nn.MaxPool2d(2, 2)#配置下采样池化层
         self.loss_fun = SLSIoULoss()  #配置损失函数
-        self.PD_FA = PD_FA(args.pd_fa_threshold, args.base_size)#传入概率阈值和图像边长
-        self.mIoU = mIoU()#二分类任务无需传入类别数
-        self.best_iou = 0 #记录最好的IOU
+        self.metrics = IoU_mIoU_PD_FA(args.pd_fa_threshold, args.base_size)#传入概率阈值和图像边长
+        self.best_iou = 0 #记录最好的全局IoU
         self.warm_epoch = args.warm_epoch#先用最浅的输出把主干网络训稳，再打开深监督和融合层
 
         if args.mode=='train':
@@ -88,6 +89,11 @@ class Trainer(object):
             dataset_name = os.path.basename(args.dataset_dir.rstrip('/\\'))
             self.save_folder = 'weight/%s-%s'%(dataset_name, time.strftime('%Y-%m-%d-%H', time.localtime(time.time())))
             os.makedirs(self.save_folder, exist_ok=True)
+            #metric.log 第一行记录本次训练配置，后续每轮指标追加在后面
+            with open(osp.join(self.save_folder, 'metric.log'), 'w') as f:
+                f.write('# config: batch_size={} eval_batch_size={} epochs={} lr={} warm_epoch={} seed={} pd_fa_threshold={}\n'.format(
+                    args.batch_size, args.eval_batch_size, args.epochs, args.lr,
+                    args.warm_epoch, args.seed, args.pd_fa_threshold))
         if args.mode=='test':
             weight = torch.load(args.weight_path, map_location=self.device)#加载裸state_dict
             self.model.load_state_dict(weight)#模型加载权重
@@ -126,46 +132,42 @@ class Trainer(object):
     
     def _evaluate(self, loader, tag, description):
         self.model.eval()#切换为评估模式
-        self.mIoU.reset()#初始化mIoU
-        self.PD_FA.reset()#初始化PD和FA
+        self.metrics.reset()#初始化指标
         tbar = tqdm(loader, desc=description)
         with torch.no_grad():#不更新梯度
             for data, mask in tbar:
                 data = data.to(self.device, non_blocking=True)
                 labels = mask.to(self.device, non_blocking=True)
                 _, pred = self.model(data, tag)
-                self.mIoU.update(pred, labels)
-                self.PD_FA.update(pred, labels)
-                _, mean_IoU = self.mIoU.get()
-                tbar.set_description('%s, mIoU %.4f' % (description, mean_IoU))
-        FA, PD = self.PD_FA.get()
-        _, mean_IoU = self.mIoU.get()
-        return FA, PD, mean_IoU
+                self.metrics.update(pred, labels)
+                iou, miou, _, _ = self.metrics.get()
+                tbar.set_description('%s, mIoU %.4f, IoU %.4f' % (description, miou, iou))
+        return self.metrics.get()
 
     def val(self, epoch):
         tag = epoch > self.warm_epoch
-        FA, PD, mean_IoU = self._evaluate(
+        iou, miou, pd, fa = self._evaluate(
             self.val_loader, tag, 'Val Epoch %d' % epoch)
-        if mean_IoU > self.best_iou:
-            self.best_iou = mean_IoU
+        if iou > self.best_iou:
+            self.best_iou = iou
             torch.save(self.model.state_dict(), osp.join(self.save_folder, 'best_weight.pkl'))
-            with open(osp.join(self.save_folder, 'metric.log'), 'a') as f:
-                f.write('{} - {:04d}\t - IoU {:.4f}\t - PD {:.4f}\t - FA {:.4f}\n'.format(
-                    time.strftime('%Y-%m-%d-%H-%M-%S', time.localtime(time.time())),
-                    epoch, self.best_iou, PD, FA * 1000000))
+        with open(osp.join(self.save_folder, 'metric.log'), 'a') as f:
+            f.write('{} - {:04d}\t - IoU {:.4f}\t - mIoU {:.4f}\t - PD {:.4f}\t - FA {:.4f}\n'.format(
+                time.strftime('%Y-%m-%d-%H-%M-%S', time.localtime(time.time())),
+                epoch, iou, miou, pd, fa * 1000000))
 
     def test(self):
         if self.mode == 'train':
             weight_path = osp.join(self.save_folder, 'best_weight.pkl')
             weight = torch.load(weight_path, map_location=self.device)
             self.model.load_state_dict(weight)
-        FA, PD, mean_IoU = self._evaluate(self.test_loader, True, 'Test')
-        print('Test mIoU: %.4f, Pd: %.4f, Fa: %.4f' %
-              (mean_IoU, PD, FA * 1000000))
+        iou, miou, pd, fa = self._evaluate(self.test_loader, True, 'Test')
+        print('Test IoU: %.4f, mIoU: %.4f, Pd: %.4f, Fa: %.4f' %
+              (iou, miou, pd, fa * 1000000))
         if self.mode == 'train':
             with open(osp.join(self.save_folder, 'metric.log'), 'a') as f:
-                f.write('test\t - IoU {:.4f}\t - PD {:.4f}\t - FA {:.4f}\n'.format(
-                    mean_IoU, PD, FA * 1000000))
+                f.write('test\t - IoU {:.4f}\t - mIoU {:.4f}\t - PD {:.4f}\t - FA {:.4f}\n'.format(
+                    iou, miou, pd, fa * 1000000))
 
 
          
@@ -175,12 +177,15 @@ if __name__ == '__main__':
     trainer = Trainer(args)
     
     if trainer.mode=='train':
+        start_time = time.perf_counter()
         for epoch in range( args.epochs):
             trainer.train(epoch)#训练
-            validation_interval = 2 if epoch < args.epochs // 2 else 1
-            if (epoch + 1) % validation_interval == 0 or epoch == args.epochs - 1:
-                trainer.val(epoch)#验证
+            trainer.val(epoch)#每轮都验证
         trainer.test()#训练结束后使用最佳权重测试
+        elapsed = time.perf_counter() - start_time
+        with open(osp.join(trainer.save_folder, 'metric.log'), 'a') as f:
+            f.write('total_time\t - {:.2f} s ({})\n'.format(
+                elapsed, time.strftime('%H:%M:%S', time.gmtime(elapsed))))
     else:
         trainer.test()
  

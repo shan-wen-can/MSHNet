@@ -2,8 +2,16 @@
 !/.gitignore
 !/main.py
 !/test.py
+!/chart.py
 !/docs/
 !/model/
 !/utils/
 !/weight/
 !/README.md
+
+# Track only the dataset split manifests; images, masks, and other data files stay ignored.
+!/dataset/
+/dataset/*/*
+!/dataset/*/train.txt
+!/dataset/*/val.txt
+!/dataset/*/test.txt
